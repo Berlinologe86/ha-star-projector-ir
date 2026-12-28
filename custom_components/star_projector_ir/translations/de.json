@@ -1,0 +1,176 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sternenhimmel einrichten",
+        "description": "Der Projektor wird wie mit seiner eigenen Fernbedienung gesteuert. Der Infrarot-Sender braucht freie Sicht zum Gerät.",
+        "data": {
+          "infrared_entity_id": "Infrarot-Sender",
+          "infrared_receiver_entity_id": "Infrarot-Empfänger",
+          "power_entity_id": "Schaltbare Steckdose",
+          "auto_off_hours": "Automatische Abschaltung"
+        },
+        "data_description": {
+          "infrared_entity_id": "Sendet die Tasten an den Projektor.",
+          "infrared_receiver_entity_id": "Optional. Damit bekommt Home Assistant mit, wenn du die Original-Fernbedienung benutzt.",
+          "power_entity_id": "Optional. Die Steckdose, an der der Projektor hängt. Beim Einschalten gehen Nebel und Laser von selbst an.",
+          "auto_off_hours": "Nach dieser Zeit schaltet sich der Projektor selbst ab, laut Anleitung nach 4 Stunden. Trage 0 ein, wenn deiner durchläuft."
+        }
+      },
+      "reconfigure": {
+        "title": "Sternenhimmel ändern",
+        "data": {
+          "infrared_entity_id": "Infrarot-Sender",
+          "infrared_receiver_entity_id": "Infrarot-Empfänger",
+          "power_entity_id": "Schaltbare Steckdose",
+          "auto_off_hours": "Automatische Abschaltung"
+        },
+        "data_description": {
+          "infrared_entity_id": "Sendet die Tasten an den Projektor.",
+          "infrared_receiver_entity_id": "Optional. Damit bekommt Home Assistant mit, wenn du die Original-Fernbedienung benutzt.",
+          "power_entity_id": "Optional. Die Steckdose, an der der Projektor hängt. Beim Einschalten gehen Nebel und Laser von selbst an.",
+          "auto_off_hours": "Nach dieser Zeit schaltet sich der Projektor selbst ab, laut Anleitung nach 4 Stunden. Trage 0 ein, wenn deiner durchläuft."
+        }
+      },
+      "test": {
+        "title": "Hat der Nebel reagiert?",
+        "description": "Home Assistant hat zweimal die LED-Taste gedrückt. Der farbige Nebel sollte aus- und wieder angegangen sein, oder an und wieder aus.",
+        "menu_options": {
+          "state": "Ja, er hat reagiert",
+          "test": "Noch einmal versuchen",
+          "user": "Nein, Einstellungen ändern"
+        }
+      },
+      "test_failed": {
+        "title": "Die Testtaste konnte nicht gesendet werden",
+        "description": "Prüfe, ob der Infrarot-Sender online ist.",
+        "menu_options": {
+          "test": "Noch einmal versuchen",
+          "user": "Nein, Einstellungen ändern"
+        }
+      },
+      "state": {
+        "title": "Was leuchtet gerade?",
+        "description": "Der Projektor kann seinen Zustand nicht melden, deshalb braucht Home Assistant einen Startpunkt.",
+        "data": {
+          "nebula_on": "Der farbige Nebel ist an",
+          "laser_on": "Die Lasersterne sind an"
+        }
+      }
+    },
+    "abort": {
+      "no_emitter": "Es wurde kein Infrarot-Sender gefunden. Richte zuerst einen ein, zum Beispiel ein ESPHome-Gerät mit Infrarot-LED.",
+      "already_configured": "Mit diesem Sender ist bereits ein Sternenhimmel eingerichtet.",
+      "reconfigure_successful": "Der Sternenhimmel wurde geändert."
+    }
+  },
+  "entity": {
+    "light": {
+      "nebula": {
+        "name": "Nebel",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "fade_single": "Farbwechsel einfarbig",
+              "fade_dual": "Farbwechsel zweifarbig",
+              "red": "Rot",
+              "green": "Grün",
+              "blue": "Blau",
+              "white": "Weiß",
+              "red_green": "Rot und Grün",
+              "red_blue": "Rot und Blau",
+              "red_white": "Rot und Weiß",
+              "green_blue": "Grün und Blau",
+              "green_white": "Grün und Weiß",
+              "blue_white": "Blau und Weiß"
+            }
+          }
+        }
+      }
+    },
+    "switch": {
+      "laser": {
+        "name": "Laser"
+      },
+      "laser_pulse": {
+        "name": "Laser pulsiert"
+      }
+    },
+    "button": {
+      "brightness": {
+        "name": "Helligkeit"
+      },
+      "speed_up": {
+        "name": "Schneller"
+      },
+      "speed_down": {
+        "name": "Langsamer"
+      },
+      "sound_mode": {
+        "name": "Musikmodus"
+      },
+      "music": {
+        "name": "Musik ein/aus"
+      },
+      "volume_up": {
+        "name": "Lauter"
+      },
+      "volume_down": {
+        "name": "Leiser"
+      },
+      "previous": {
+        "name": "Voriger Titel"
+      },
+      "next": {
+        "name": "Nächster Titel"
+      },
+      "timer_off": {
+        "name": "Timer aus"
+      },
+      "timer_1h": {
+        "name": "Timer 1 Stunde"
+      },
+      "timer_2h": {
+        "name": "Timer 2 Stunden"
+      },
+      "correct_nebula": {
+        "name": "Zustand Nebel korrigieren"
+      },
+      "correct_laser": {
+        "name": "Zustand Laser korrigieren"
+      }
+    },
+    "event": {
+      "remote": {
+        "name": "Fernbedienung",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "led": "LED",
+              "laser": "LASER",
+              "red": "R",
+              "green": "G",
+              "blue": "B",
+              "white": "W",
+              "fade_1": "FADE 1",
+              "fade_2": "FADE 2",
+              "speed_up": "S+",
+              "speed_down": "S−",
+              "brightness": "Helligkeit",
+              "laser_mode": "LASER light",
+              "sound_mode": "Mikrofon",
+              "music": "MUSIC",
+              "volume_up": "Lautstärke +",
+              "volume_down": "Lautstärke −",
+              "previous": "Zurück",
+              "next": "Weiter",
+              "timer_off": "Timer aus",
+              "timer_1h": "1H",
+              "timer_2h": "2H"
+            }
+          }
+        }
+      }
+    }
+  }
+}

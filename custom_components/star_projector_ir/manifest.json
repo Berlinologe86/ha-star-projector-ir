@@ -1,0 +1,12 @@
+{
+  "domain": "star_projector_ir",
+  "name": "Star Projector Infrared",
+  "codeowners": ["@Berlinologe86"],
+  "config_flow": true,
+  "dependencies": ["infrared"],
+  "documentation": "https://github.com/Berlinologe86/ha-star-projector-ir",
+  "integration_type": "device",
+  "iot_class": "assumed_state",
+  "issue_tracker": "https://github.com/Berlinologe86/ha-star-projector-ir/issues",
+  "version": "1.0.0"
+}

@@ -1,0 +1,1 @@
+pytest-homeassistant[bluetooth,infrared]==2026.12.3

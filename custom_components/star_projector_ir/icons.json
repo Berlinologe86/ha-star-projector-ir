@@ -1,0 +1,72 @@
+{
+  "entity": {
+    "light": {
+      "nebula": {
+        "default": "mdi:creation",
+        "state": {
+          "off": "mdi:creation-outline"
+        }
+      }
+    },
+    "switch": {
+      "laser": {
+        "default": "mdi:star-shooting",
+        "state": {
+          "off": "mdi:star-off-outline"
+        }
+      },
+      "laser_pulse": {
+        "default": "mdi:pulse"
+      }
+    },
+    "button": {
+      "brightness": {
+        "default": "mdi:brightness-6"
+      },
+      "speed_up": {
+        "default": "mdi:fast-forward"
+      },
+      "speed_down": {
+        "default": "mdi:rewind"
+      },
+      "sound_mode": {
+        "default": "mdi:microphone"
+      },
+      "music": {
+        "default": "mdi:music"
+      },
+      "volume_up": {
+        "default": "mdi:volume-plus"
+      },
+      "volume_down": {
+        "default": "mdi:volume-minus"
+      },
+      "previous": {
+        "default": "mdi:skip-previous"
+      },
+      "next": {
+        "default": "mdi:skip-next"
+      },
+      "timer_off": {
+        "default": "mdi:timer-off-outline"
+      },
+      "timer_1h": {
+        "default": "mdi:timer-outline"
+      },
+      "timer_2h": {
+        "default": "mdi:timer-outline"
+      },
+      "correct_nebula": {
+        "default": "mdi:sync"
+      },
+      "correct_laser": {
+        "default": "mdi:sync"
+      }
+    },
+    "event": {
+      "remote": {
+        "default": "mdi:remote"
+      }
+    }
+  }
+}

@@ -1,0 +1,538 @@
+diff --git a/components/bc7215_ac/bc7215_ac_climate.cpp b/components/bc7215_ac/bc7215_ac_climate.cpp
+index 4c474da..e15f8f4 100644
+--- a/components/bc7215_ac/bc7215_ac_climate.cpp
++++ b/components/bc7215_ac/bc7215_ac_climate.cpp
+@@ -3,6 +3,8 @@
+ #include <cmath>
+ #include <cstring>
+ 
++#include "esphome/core/application.h"
++#include "esphome/core/hal.h"
+ #include "esphome/core/log.h"
+ #include "esphome/core/defines.h"
+ #include "esphome/core/version.h"
+@@ -55,10 +57,185 @@ void BC7215ACClimate::setup() {
+ }
+ 
+ void BC7215ACClimate::loop() {
++  if (this->handle_ir_loop_()) return;
+   this->handle_pairing_loop_();
+   this->handle_parsing_loop_();
+ }
+ 
++// ---------------------------------------------------------------------------
++// Generic IR bridge (local addition)
++// ---------------------------------------------------------------------------
++
++static std::string ir_to_hex(const uint8_t *raw, size_t len) {
++  static const char *const digits = "0123456789ABCDEF";
++  std::string out;
++  out.reserve(len * 2);
++  for (size_t i = 0; i < len; ++i) {
++    out += digits[raw[i] >> 4];
++    out += digits[raw[i] & 0x0F];
++  }
++  return out;
++}
++
++static bool ir_from_hex(const std::string &hex, uint8_t *raw, size_t len) {
++  if (hex.size() != len * 2) return false;
++  for (size_t i = 0; i < hex.size(); ++i) {
++    const char c = hex[i];
++    uint8_t v;
++    if (c >= '0' && c <= '9') v = c - '0';
++    else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
++    else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
++    else return false;
++    raw[i / 2] = (i % 2 == 0) ? static_cast<uint8_t>(v << 4) : static_cast<uint8_t>(raw[i / 2] | v);
++  }
++  return true;
++}
++
++void BC7215ACClimate::start_ir_learning(uint32_t timeout_ms) {
++  if (!this->ac_ || this->is_failed() || this->pairing_ || this->ir_learning_) return;
++  this->ir_learning_ = true;
++  this->ir_learning_timeout_ = timeout_ms;
++  this->ir_learning_started_at_ = millis();
++  // While a frame is being sent, handle_ir_loop_() starts the capture afterwards.
++  if (!this->ir_transmitting_) this->ac_->start_capture(1);
++  ESP_LOGI(TAG, "IR learning started");
++}
++
++void BC7215ACClimate::stop_ir_learning() {
++  if (!this->ir_learning_) return;
++  this->ir_learning_ = false;
++  if (!this->ir_transmitting_) this->finish_ir_activity_();
++  ESP_LOGI(TAG, "IR learning stopped");
++}
++
++bool BC7215ACClimate::send_ir(const std::string &format_hex, int bits, const std::string &data_hex) {
++  if (bits < 8 || bits > BC7215_MAX_RX_DATA_SIZE * 8) {
++    ESP_LOGW(TAG, "IR frame refused: %d bits", bits);
++    return false;
++  }
++  uint8_t format_raw[33];
++  IrFrame frame;
++  if (!ir_from_hex(format_hex, format_raw, sizeof(format_raw)) ||
++      !ir_from_hex(data_hex, frame.data.data, static_cast<size_t>((bits + 7) / 8))) {
++    ESP_LOGW(TAG, "IR frame refused: malformed hex");
++    return false;
++  }
++  frame.format.signature.inByte = format_raw[0];
++  std::memcpy(frame.format.format, format_raw + 1, 32);
++  frame.data.bitLen = static_cast<uint16_t>(bits);
++  return this->queue_ir_(frame);
++}
++
++// Format packet of a NEC remote as the chip reports it (signature first).
++static constexpr uint8_t NEC_SIGNATURE = 0x36;
++static constexpr uint8_t NEC_FORMAT[32] = {0x15, 0xBD, 0x0D, 0x3D, 0x15, 0xBD, 0x3D, 0x5D, 0x1E, 0x9E, 0x63,
++                                           0xA1, 0x04, 0xFF, 0x7E, 0x9D, 0x00, 0x00, 0x20, 0x90, 0x20, 0x20,
++                                           0x51, 0x10, 0xA9, 0x10, 0x51, 0x10, 0x61, 0x01, 0x1B, 0x50};
++
++bool BC7215ACClimate::send_nec(const NecFrame &nec) {
++  IrFrame frame;
++  frame.format.signature.inByte = NEC_SIGNATURE;
++  std::memcpy(frame.format.format, NEC_FORMAT, sizeof(NEC_FORMAT));
++  std::memcpy(frame.data.data, nec.bytes, sizeof(nec.bytes));
++  frame.data.bitLen = 32;
++  return this->queue_ir_(frame);
++}
++
++bool BC7215ACClimate::queue_ir_(const IrFrame &frame) {
++  if (!this->ac_ || this->is_failed() || this->pairing_ || this->ir_queue_.size() >= kIrQueueMax) {
++    ESP_LOGW(TAG, "IR frame refused: not ready or queue full");
++    return false;
++  }
++  if (this->ir_queue_.empty()) this->ir_wait_since_ = millis();
++  this->ir_queue_.push_back(frame);
++  return true;
++}
++
++void BC7215ACClimate::report_nec_(uint8_t status, const bc7215DataMaxPkt_t &data) {
++  ESP_LOGD(TAG, "IR RX status=%02X, %u bits", status, static_cast<unsigned>(data.bitLen));
++  // Low six status bits = protocol signature, top bit = error.
++  if (data.bitLen != 32 || (status & 0x80) != 0 || (status & 0x3F) != NEC_SIGNATURE) return;
++  NecFrame nec;
++  std::memcpy(nec.bytes, data.data, sizeof(nec.bytes));
++  for (auto &callback : this->nec_callbacks_) callback(nec);
++}
++
++// Return the chip to whatever the climate part expects: listening for the AC remote.
++void BC7215ACClimate::finish_ir_activity_() {
++  this->ac_->stop_capture();
++  if (this->parsing_state_ == ParsingState::PARSING) this->parsing_state_ = ParsingState::IDLE;
++}
++
++// Returns true while the IR bridge owns the chip.
++bool BC7215ACClimate::handle_ir_loop_() {
++  if (!this->ac_) return false;
++  const uint32_t now = millis();
++
++  if (this->ir_transmitting_) {
++    const uint32_t elapsed = now - this->ir_tx_started_at_;
++    if (elapsed < kIrMinGapMs || (this->ac_->is_busy() && elapsed < kIrTxTimeoutMs)) return true;
++    this->ir_transmitting_ = false;
++    this->ir_wait_since_ = now;
++    if (this->ir_queue_.empty()) {
++      if (this->ir_learning_) {
++        this->ac_->start_capture(1);
++      } else {
++        this->finish_ir_activity_();
++      }
++    }
++    return true;
++  }
++
++  if (!this->ir_queue_.empty() && !this->pairing_) {
++    // Let a frame that is just being received or sent finish, but never wait forever.
++    if (this->ac_->is_busy() && now - this->ir_wait_since_ < kIrRxBusyLimitMs) return this->ir_learning_;
++    const IrFrame frame = this->ir_queue_.front();
++    this->ir_queue_.pop_front();
++    this->ac_->stop_capture();
++    auto &driver = this->ac_->driver();
++    driver.load_format(frame.format);
++    driver.ir_tx(frame.data);
++    this->ir_tx_started_at_ = millis();
++    this->ir_transmitting_ = true;
++    ESP_LOGD(TAG, "IR TX %u bits %s", static_cast<unsigned>(frame.data.bitLen),
++             ir_to_hex(frame.data.data, (frame.data.bitLen + 7) / 8).c_str());
++    return true;
++  }
++
++  if (!this->ir_learning_) return false;
++
++  if (now - this->ir_learning_started_at_ >= this->ir_learning_timeout_) {
++    this->stop_ir_learning();
++    return true;
++  }
++
++  auto &driver = this->ac_->driver();
++  // The format packet follows the data packet, so wait until both are complete.
++  if (driver.is_busy() || !driver.format_ready() || !driver.data_ready()) return true;
++  IrFrame frame;
++  driver.get_format(frame.format);
++  const uint8_t status = driver.get_data(frame.data);
++  driver.clr_format();
++  driver.clr_data();
++  const size_t bytes = (frame.data.bitLen + 7) / 8;
++  if ((status & 0x80) != 0 || frame.data.bitLen < 8 || bytes > BC7215_MAX_RX_DATA_SIZE) {
++    ESP_LOGD(TAG, "IR RX ignored: status=%02X, %u bits", status, static_cast<unsigned>(frame.data.bitLen));
++    return true;
++  }
++  uint8_t format_raw[33];
++  format_raw[0] = frame.format.signature.inByte;
++  std::memcpy(format_raw + 1, frame.format.format, 32);
++  char head[16];
++  std::snprintf(head, sizeof(head), "#%u ", static_cast<unsigned>(++this->ir_counter_));
++  char len[12];
++  std::snprintf(len, sizeof(len), " %u ", static_cast<unsigned>(frame.data.bitLen));
++  this->ir_last_code_ = head + ir_to_hex(format_raw, sizeof(format_raw)) + len + ir_to_hex(frame.data.data, bytes);
++  this->ir_learning_started_at_ = now;
++  ESP_LOGI(TAG, "IR RX %s", this->ir_last_code_.c_str());
++  this->report_nec_(status, frame.data);
++  return true;
++}
++
+ void BC7215ACClimate::dump_config() {
+   ESP_LOGCONFIG(TAG, "BC7215 AC Climate:");
+   ESP_LOGCONFIG(TAG, "  Project name: %s", ESPHOME_PROJECT_NAME);
+@@ -99,6 +276,19 @@ climate::ClimateTraits BC7215ACClimate::traits() {
+ }
+ 
+ void BC7215ACClimate::control(const climate::ClimateCall &call) {
++  // An AC command always wins: end learning and let a running IR frame finish first.
++  this->stop_ir_learning();
++  if (this->ir_transmitting_) {
++    const uint32_t started = millis();
++    while (this->ac_->is_busy() && millis() - started < kIrTxTimeoutMs) {
++      App.feed_wdt();
++      delay(10);
++    }
++    delay(100);
++    this->ir_transmitting_ = false;
++    this->ir_wait_since_ = millis();
++    this->finish_ir_activity_();
++  }
+   if (this->pairing_) {
+     this->set_status_(
+         "Pairing or user-function learning in progress.");
+@@ -134,6 +324,8 @@ void BC7215ACClimate::control(const climate::ClimateCall &call) {
+ }
+ 
+ void BC7215ACClimate::start_pairing() {
++  if (this->ir_transmitting_) return;
++  this->stop_ir_learning();
+   if (!this->ac_) {
+     this->set_status_("BC7215AC is not ready.");
+     return;
+@@ -196,6 +388,8 @@ void BC7215ACClimate::stop_pairing() {
+ }
+ 
+ void BC7215ACClimate::builtin_or_next() {
++  if (this->ir_transmitting_) return;
++  this->stop_ir_learning();
+   if (!this->ac_) {
+     this->set_status_("BC7215AC is not ready.");
+     return;
+@@ -345,6 +539,9 @@ void BC7215ACClimate::handle_parsing_loop_() {
+   this->ac_->stop_capture();
+   this->log_data_packet_("RX", reinterpret_cast<const bc7215DataVarPkt_t*>(&this->ac_->sample_data[0]));
+   this->last_base_ = *(reinterpret_cast<const bc7215DataMaxPkt_t*>(this->ac_->data_packet()));
++  for (uint8_t i = 0; i < this->ac_->sample_count; i++) {
++    this->report_nec_(this->ac_->sample_status[i], this->ac_->sample_data[i]);
++  }
+ 
+   int t = -1;
+   int m = -1;
+@@ -874,6 +1071,8 @@ void BC7215ACClimate::clear_user_function_() {
+ }
+ 
+ void BC7215ACClimate::user_button() {
++  if (this->ir_transmitting_) return;
++  this->stop_ir_learning();
+   if (!this->ac_) {
+     this->set_status_("BC7215AC is not ready.");
+     return;
+diff --git a/components/bc7215_ac/bc7215_ac_climate.h b/components/bc7215_ac/bc7215_ac_climate.h
+index 725c1b1..91da510 100644
+--- a/components/bc7215_ac/bc7215_ac_climate.h
++++ b/components/bc7215_ac/bc7215_ac_climate.h
+@@ -1,7 +1,10 @@
+ #pragma once
+ 
++#include <deque>
++#include <functional>
+ #include <memory>
+ #include <string>
++#include <vector>
+ #include <cstdio>
+ #include "driver/gpio.h"
+ #include "driver/uart.h"
+@@ -13,6 +16,7 @@
+ // Provided by the bc7215_ac_lib repository's ESP-IDF example component:
+ // deps/bc7215_ac_lib/examples/ESP-IDF/components/bc7215ac
+ #include "bc7215ac.hpp"
++#include "nec_frame.h"
+ 
+ namespace esphome {
+ namespace bc7215_ac {
+@@ -48,6 +52,22 @@ class BC7215ACClimate : public climate::Climate, public Component {
+   void builtin_or_next();
+   void user_button();
+ 
++  // --- Generic IR bridge (local addition) ---------------------------------
++  // Learning: every received frame is reported as "#<n> <format> <bits> <data>",
++  // all values in hex except the counter and the bit length.
++  void start_ir_learning(uint32_t timeout_ms);
++  void stop_ir_learning();
++  bool is_ir_learning() const { return this->ir_learning_; }
++  std::string ir_last_code() const { return this->ir_last_code_; }
++  // Queue a learned frame for sending; false if the arguments are malformed.
++  bool send_ir(const std::string &format_hex, int bits, const std::string &data_hex);
++  // NEC frames, used by the infrared platform. Received ones are reported while
++  // learning and while listening for the AC remote.
++  bool send_nec(const NecFrame &frame);
++  void add_on_nec_callback(std::function<void(const NecFrame &)> &&callback) {
++    this->nec_callbacks_.push_back(std::move(callback));
++  }
++
+   // Helper methods for text_sensor/display lambdas.
+   std::string status_message() const { return this->status_message_; }
+   bool is_paired() const;
+@@ -86,6 +106,33 @@ class BC7215ACClimate : public climate::Climate, public Component {
+   void set_status_(const std::string &message);
+   void handle_pairing_loop_();
+   void handle_parsing_loop_();
++
++  struct IrFrame {
++    bc7215FormatPkt_t format{};
++    bc7215DataMaxPkt_t data{};
++  };
++
++  bool handle_ir_loop_();
++  bool queue_ir_(const IrFrame &frame);
++  void report_nec_(uint8_t status, const bc7215DataMaxPkt_t &data);
++  void finish_ir_activity_();
++
++  static constexpr size_t kIrQueueMax = 16;
++  static constexpr uint32_t kIrMinGapMs = 300;
++  static constexpr uint32_t kIrTxTimeoutMs = 3000;
++  static constexpr uint32_t kIrRxBusyLimitMs = 500;
++
++  std::deque<IrFrame> ir_queue_;
++  std::vector<std::function<void(const NecFrame &)>> nec_callbacks_;
++  bool ir_transmitting_{false};
++  bool ir_learning_{false};
++  uint32_t ir_tx_started_at_{0};
++  uint32_t ir_wait_since_{0};
++  uint32_t ir_learning_started_at_{0};
++  uint32_t ir_learning_timeout_{0};
++  uint32_t ir_counter_{0};
++  std::string ir_last_code_{};
++
+   void mark_unpaired_();
+ 
+   bool load_pairing_();
+diff --git a/components/bc7215_ac/bc7215_infrared.cpp b/components/bc7215_ac/bc7215_infrared.cpp
+new file mode 100644
+index 0000000..16a3cb4
+--- /dev/null
++++ b/components/bc7215_ac/bc7215_infrared.cpp
+@@ -0,0 +1,53 @@
++#include "bc7215_infrared.h"
++
++#ifdef USE_INFRARED
++
++#include "esphome/core/log.h"
++
++namespace esphome {
++namespace bc7215_ac {
++
++static const char *const TAG = "bc7215_ac.infrared";
++
++void BC7215Infrared::setup() {
++  infrared::Infrared::setup();
++  if (this->get_supports_receiver()) {
++    this->parent_->add_on_nec_callback([this](const NecFrame &frame) {
++      const std::vector<int32_t> timings = nec_to_timings(frame);
++      this->on_receive(
++          remote_base::RemoteReceiveData(timings, 25, remote_base::ToleranceMode::TOLERANCE_MODE_PERCENTAGE));
++    });
++  }
++}
++
++void BC7215Infrared::dump_config() {
++  ESP_LOGCONFIG(TAG, "BC7215 infrared %s (NEC only)", this->get_supports_receiver() ? "receiver" : "emitter");
++}
++
++bool BC7215Infrared::control(const infrared::InfraredCall &call) {
++  if (!this->get_supports_transmitter() || !call.has_raw_timings()) return false;
++
++  remote_base::RemoteTransmitData data;
++  if (call.is_packed()) {
++    data.set_data_from_packed_sint32(call.get_packed_data(), call.get_packed_length(), call.get_packed_count());
++  } else if (call.is_base64url()) {
++    if (!data.set_data_from_base64url(call.get_base64url_data())) return false;
++  } else {
++    data.set_data(call.get_raw_timings());
++  }
++
++  NecFrame frame;
++  if (!nec_from_timings(data.get_data(), frame)) {
++    ESP_LOGW(TAG, "Refused: %u timings are not a NEC frame", static_cast<unsigned>(data.get_data().size()));
++    return false;
++  }
++  for (uint32_t i = 0; i < std::max<uint32_t>(call.get_repeat_count(), 1); i++) {
++    if (!this->parent_->send_nec(frame)) return false;
++  }
++  return true;
++}
++
++}  // namespace bc7215_ac
++}  // namespace esphome
++
++#endif  // USE_INFRARED
+diff --git a/components/bc7215_ac/bc7215_infrared.h b/components/bc7215_ac/bc7215_infrared.h
+new file mode 100644
+index 0000000..c39e4b4
+--- /dev/null
++++ b/components/bc7215_ac/bc7215_infrared.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include "esphome/core/defines.h"
++
++#ifdef USE_INFRARED
++
++#include "esphome/components/infrared/infrared.h"
++#include "bc7215_ac_climate.h"
++
++namespace esphome {
++namespace bc7215_ac {
++
++// Exposes the BC7215 as a Home Assistant infrared entity. The chip works with decoded
++// frames, not with raw timings, so only NEC commands can pass in either direction.
++class BC7215Infrared : public infrared::Infrared {
++ public:
++  void setup() override;
++  void dump_config() override;
++  void set_parent(BC7215ACClimate *parent) { this->parent_ = parent; }
++  void set_receiver_frequency(uint32_t hz) { this->get_traits().set_receiver_frequency_hz(hz); }
++
++ protected:
++  bool control(const infrared::InfraredCall &call) override;
++
++  BC7215ACClimate *parent_{nullptr};
++};
++
++}  // namespace bc7215_ac
++}  // namespace esphome
++
++#endif  // USE_INFRARED
+diff --git a/components/bc7215_ac/infrared.py b/components/bc7215_ac/infrared.py
+new file mode 100644
+index 0000000..004dfdf
+--- /dev/null
++++ b/components/bc7215_ac/infrared.py
+@@ -0,0 +1,34 @@
++"""Home Assistant infrared emitter/receiver on top of the BC7215 chip (NEC only)."""
++
++import esphome.codegen as cg
++from esphome.components import infrared
++import esphome.config_validation as cv
++from esphome.const import CONF_TYPE
++
++from .climate import BC7215ACClimate, bc7215_ac_ns
++
++DEPENDENCIES = ["climate"]
++
++CONF_CLIMATE_ID = "climate_id"
++TYPE_EMITTER = "emitter"
++TYPE_RECEIVER = "receiver"
++
++BC7215Infrared = bc7215_ac_ns.class_("BC7215Infrared", infrared.Infrared)
++
++CONFIG_SCHEMA = infrared.infrared_schema(BC7215Infrared).extend(
++    {
++        cv.GenerateID(CONF_CLIMATE_ID): cv.use_id(BC7215ACClimate),
++        cv.Required(CONF_TYPE): cv.one_of(TYPE_EMITTER, TYPE_RECEIVER, lower=True),
++    }
++)
++
++
++async def to_code(config):
++    var = await infrared.new_infrared(config)
++    parent = await cg.get_variable(config[CONF_CLIMATE_ID])
++    cg.add(var.set_parent(parent))
++    if config[CONF_TYPE] == TYPE_EMITTER:
++        cg.add(var.set_supports_transmitter(True))
++    else:
++        cg.add(var.set_supports_receiver(True))
++        cg.add(var.set_receiver_frequency(38000))
+diff --git a/components/bc7215_ac/nec_frame.h b/components/bc7215_ac/nec_frame.h
+new file mode 100644
+index 0000000..7433d70
+--- /dev/null
++++ b/components/bc7215_ac/nec_frame.h
+@@ -0,0 +1,60 @@
++#pragma once
++
++// NEC frame <-> raw timings, free of ESPHome dependencies so it can be tested on a PC.
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace esphome {
++namespace bc7215_ac {
++
++// Bytes in the order they are sent, each LSB first: address, ~address (or address high), command, ~command.
++struct NecFrame {
++  uint8_t bytes[4];
++};
++
++static constexpr int32_t NEC_LEADER_MARK = 9000;
++static constexpr int32_t NEC_LEADER_SPACE = 4500;
++static constexpr int32_t NEC_BIT_MARK = 562;
++static constexpr int32_t NEC_ZERO_SPACE = 562;
++static constexpr int32_t NEC_ONE_SPACE = 1687;
++static constexpr size_t NEC_TIMINGS = 67;
++
++inline bool nec_close(int32_t actual, int32_t expected) {
++  return actual >= expected * 7 / 10 && actual <= expected * 13 / 10;
++}
++
++// Reads one frame; anything after it (repeat codes, gaps) is ignored.
++inline bool nec_from_timings(const std::vector<int32_t> &t, NecFrame &out) {
++  if (t.size() < NEC_TIMINGS || !nec_close(t[0], NEC_LEADER_MARK) || !nec_close(-t[1], NEC_LEADER_SPACE)) return false;
++  NecFrame frame{};
++  for (size_t bit = 0; bit < 32; bit++) {
++    if (!nec_close(t[2 + 2 * bit], NEC_BIT_MARK)) return false;
++    const int32_t space = -t[3 + 2 * bit];
++    if (nec_close(space, NEC_ONE_SPACE)) {
++      frame.bytes[bit / 8] |= static_cast<uint8_t>(1 << (bit % 8));
++    } else if (!nec_close(space, NEC_ZERO_SPACE)) {
++      return false;
++    }
++  }
++  if (!nec_close(t[66], NEC_BIT_MARK)) return false;
++  out = frame;
++  return true;
++}
++
++inline std::vector<int32_t> nec_to_timings(const NecFrame &frame) {
++  std::vector<int32_t> t;
++  t.reserve(NEC_TIMINGS);
++  t.push_back(NEC_LEADER_MARK);
++  t.push_back(-NEC_LEADER_SPACE);
++  for (size_t bit = 0; bit < 32; bit++) {
++    t.push_back(NEC_BIT_MARK);
++    t.push_back((frame.bytes[bit / 8] >> (bit % 8)) & 1 ? -NEC_ONE_SPACE : -NEC_ZERO_SPACE);
++  }
++  t.push_back(NEC_BIT_MARK);
++  return t;
++}
++
++}  // namespace bc7215_ac
++}  // namespace esphome

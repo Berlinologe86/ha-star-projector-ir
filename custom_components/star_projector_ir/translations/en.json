@@ -1,0 +1,176 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up star projector",
+        "description": "The projector is controlled like with its own remote. The infrared emitter needs a clear line of sight to it.",
+        "data": {
+          "infrared_entity_id": "Infrared emitter",
+          "infrared_receiver_entity_id": "Infrared receiver",
+          "power_entity_id": "Smart plug",
+          "auto_off_hours": "Automatic shut-off"
+        },
+        "data_description": {
+          "infrared_entity_id": "Sends the keys to the projector.",
+          "infrared_receiver_entity_id": "Optional. Lets Home Assistant follow along when you use the original remote.",
+          "power_entity_id": "Optional. The plug that powers the projector. Nebula and laser start on their own when it is switched on.",
+          "auto_off_hours": "The projector switches itself off after this time, according to its manual after 4 hours. Set 0 if yours keeps running."
+        }
+      },
+      "reconfigure": {
+        "title": "Change star projector",
+        "data": {
+          "infrared_entity_id": "Infrared emitter",
+          "infrared_receiver_entity_id": "Infrared receiver",
+          "power_entity_id": "Smart plug",
+          "auto_off_hours": "Automatic shut-off"
+        },
+        "data_description": {
+          "infrared_entity_id": "Sends the keys to the projector.",
+          "infrared_receiver_entity_id": "Optional. Lets Home Assistant follow along when you use the original remote.",
+          "power_entity_id": "Optional. The plug that powers the projector. Nebula and laser start on their own when it is switched on.",
+          "auto_off_hours": "The projector switches itself off after this time, according to its manual after 4 hours. Set 0 if yours keeps running."
+        }
+      },
+      "test": {
+        "title": "Did the nebula react?",
+        "description": "Home Assistant pressed the LED key twice. The coloured nebula should have switched off and on again, or on and off again.",
+        "menu_options": {
+          "state": "Yes, it reacted",
+          "test": "Try again",
+          "user": "No, change the settings"
+        }
+      },
+      "test_failed": {
+        "title": "The test key could not be sent",
+        "description": "Check that the infrared emitter is online.",
+        "menu_options": {
+          "test": "Try again",
+          "user": "No, change the settings"
+        }
+      },
+      "state": {
+        "title": "What is lit right now?",
+        "description": "The projector cannot report its state, so Home Assistant needs a starting point.",
+        "data": {
+          "nebula_on": "The coloured nebula is lit",
+          "laser_on": "The laser stars are lit"
+        }
+      }
+    },
+    "abort": {
+      "no_emitter": "No infrared emitter was found. Set up one first, for example an ESPHome device with an infrared LED.",
+      "already_configured": "A star projector is already set up with this emitter.",
+      "reconfigure_successful": "The star projector was changed."
+    }
+  },
+  "entity": {
+    "light": {
+      "nebula": {
+        "name": "Nebula",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "fade_single": "Fade, one colour",
+              "fade_dual": "Fade, two colours",
+              "red": "Red",
+              "green": "Green",
+              "blue": "Blue",
+              "white": "White",
+              "red_green": "Red and green",
+              "red_blue": "Red and blue",
+              "red_white": "Red and white",
+              "green_blue": "Green and blue",
+              "green_white": "Green and white",
+              "blue_white": "Blue and white"
+            }
+          }
+        }
+      }
+    },
+    "switch": {
+      "laser": {
+        "name": "Laser"
+      },
+      "laser_pulse": {
+        "name": "Laser pulses"
+      }
+    },
+    "button": {
+      "brightness": {
+        "name": "Brightness"
+      },
+      "speed_up": {
+        "name": "Faster"
+      },
+      "speed_down": {
+        "name": "Slower"
+      },
+      "sound_mode": {
+        "name": "Sound mode"
+      },
+      "music": {
+        "name": "Music on/off"
+      },
+      "volume_up": {
+        "name": "Volume up"
+      },
+      "volume_down": {
+        "name": "Volume down"
+      },
+      "previous": {
+        "name": "Previous track"
+      },
+      "next": {
+        "name": "Next track"
+      },
+      "timer_off": {
+        "name": "Timer off"
+      },
+      "timer_1h": {
+        "name": "Timer 1 hour"
+      },
+      "timer_2h": {
+        "name": "Timer 2 hours"
+      },
+      "correct_nebula": {
+        "name": "Correct nebula state"
+      },
+      "correct_laser": {
+        "name": "Correct laser state"
+      }
+    },
+    "event": {
+      "remote": {
+        "name": "Remote",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "led": "LED",
+              "laser": "LASER",
+              "red": "R",
+              "green": "G",
+              "blue": "B",
+              "white": "W",
+              "fade_1": "FADE 1",
+              "fade_2": "FADE 2",
+              "speed_up": "S+",
+              "speed_down": "S−",
+              "brightness": "Brightness",
+              "laser_mode": "LASER light",
+              "sound_mode": "Microphone",
+              "music": "MUSIC",
+              "volume_up": "Volume +",
+              "volume_down": "Volume −",
+              "previous": "Previous",
+              "next": "Next",
+              "timer_off": "Timer off",
+              "timer_1h": "1H",
+              "timer_2h": "2H"
+            }
+          }
+        }
+      }
+    }
+  }
+}
